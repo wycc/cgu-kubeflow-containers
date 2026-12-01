@@ -345,6 +345,9 @@ COPY save-jovyan-password /usr/local/sbin/save-jovyan-password
 RUN chmod 755 /usr/local/sbin/save-jovyan-password && \
     echo 'password optional pam_exec.so seteuid /usr/local/sbin/save-jovyan-password' >> /etc/pam.d/common-password
 
+# start-remote-desktop.sh runs the desktop session and the file manager as this user
+ENV DESKTOP_USER=$NB_USER
+
 ENV NB_USER=$NB_USER
 ENV NB_NAMESPACE=$NB_NAMESPACE
 # https://github.com/novnc/websockify/issues/413#issuecomment-664026092

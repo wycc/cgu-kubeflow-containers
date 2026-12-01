@@ -29,12 +29,29 @@ for f in /home/jovyan/passwd /home/jovyan/shadow; do
   fi
 done
 
-test -z "$GIT_EXAMPLE_NOTEBOOKS" || git clone "$GIT_EXAMPLE_NOTEBOOKS"
+# The desktop session (VNC, xfce and the apps started from it) and the file manager run as DESKTOP_USER: jovyan in
+# remote-desktop and remote-desktop-eng, which set it in their Dockerfile, and root where it is not set
+# (remote-desktop-ros, whose jovyan cannot use sudo). Files that the desktop user works with in the home directory
+# are created as that user.
+DESKTOP_USER=${DESKTOP_USER:-root}
+as_desktop_user() {
+  if [ "$DESKTOP_USER" = root ]; then "$@"; else runuser -u "$DESKTOP_USER" -- "$@"; fi
+}
+# A new home volume can belong to root, and the desktops of earlier images ran as root and left root-owned files in
+# the home directory, which the desktop user could not change. Hand these over to the desktop user. The first two
+# levels are checked first, so that later starts do not walk the whole home directory.
+if [ "$DESKTOP_USER" != root ] && [ -n "$(find /home/jovyan -xdev -maxdepth 2 -user 0 -print -quit)" ]; then
+  echo "Handing root-owned files in /home/jovyan over to $DESKTOP_USER"
+  find /home/jovyan -xdev -user 0 -exec chown -h "$DESKTOP_USER:$(id -gn "$DESKTOP_USER")" {} + \
+    || echo "ERROR: could not hand all root-owned files in /home/jovyan over to $DESKTOP_USER" >&2
+fi
+
+test -z "$GIT_EXAMPLE_NOTEBOOKS" || as_desktop_user git clone "$GIT_EXAMPLE_NOTEBOOKS"
 
 
 if conda --help > /dev/null 2>&1; then
-    conda init bash
-    conda init zsh
+    as_desktop_user conda init bash
+    as_desktop_user conda init zsh
 fi
 
 # Configure the language
@@ -78,8 +95,8 @@ echo "language has been configured"
 
 # Configure KFP multi-user
 if [ -n "${NB_NAMESPACE}" ]; then
-mkdir -p $HOME/.config/kfp
-cat <<EOF > $HOME/.config/kfp/context.json
+as_desktop_user mkdir -p $HOME/.config/kfp
+as_desktop_user tee $HOME/.config/kfp/context.json > /dev/null <<EOF
 {"namespace": "${NB_NAMESPACE}"}
 EOF
 fi
@@ -87,16 +104,16 @@ fi
 echo "KFP multi-user has been configured"
 
 # /opt/conda/envs links to this directory (see ∞_CMD_remote-desktop.Dockerfile); a new home volume does not have it
-mkdir -p $HOME/envs
+as_desktop_user mkdir -p $HOME/envs
 # Create desktop shortcuts
 if [ -d $RESOURCES_PATH/desktop-files ]; then
-    mkdir -p ~/.local/share/applications/ $HOME/Desktop
+    as_desktop_user mkdir -p ~/.local/share/applications/ $HOME/Desktop
     echo find $RESOURCES_PATH/desktop-files/ $HOME/Desktop/
-    find $RESOURCES_PATH/desktop-files/ -type f -iname "*.desktop" -exec cp {} $HOME/Desktop/ \;
-    rsync $RESOURCES_PATH/desktop-files/.config/ $HOME/.config/
-    find $HOME/Desktop -type f -iname "*.desktop" -exec chmod +x {} \;
-    mkdir -p $HOME/.config/xfce4/xfconf/xfce-perchannel-xml/
-    cp /opt/install/desktop-files/.config/xfce4/xfce4-panel.xml $HOME/.config/xfce4/xfconf/xfce-perchannel-xml/
+    as_desktop_user find $RESOURCES_PATH/desktop-files/ -type f -iname "*.desktop" -exec cp {} $HOME/Desktop/ \;
+    as_desktop_user rsync $RESOURCES_PATH/desktop-files/.config/ $HOME/.config/
+    as_desktop_user find $HOME/Desktop -type f -iname "*.desktop" -exec chmod +x {} \;
+    as_desktop_user mkdir -p $HOME/.config/xfce4/xfconf/xfce-perchannel-xml/
+    as_desktop_user cp /opt/install/desktop-files/.config/xfce4/xfce4-panel.xml $HOME/.config/xfce4/xfconf/xfce-perchannel-xml/
 
     if [ -d /opt/lampp/ ]; then
         # 確保 $HOME/lampp/ 存在
@@ -169,17 +186,21 @@ if [[ -f "$HOME/.condarc" ]]; then
   echo ".condarc file exists, not going to do anything"
 else
   echo "Creating basic .condarc file"
-  printf 'envs_dirs:\n  - $HOME/.conda/envs' > $HOME/.condarc
+  printf 'envs_dirs:\n  - $HOME/.conda/envs' | as_desktop_user tee $HOME/.condarc > /dev/null
 fi
 
-mkdir -p $HOME/.vnc
+# The input method (ibus) is started from xfce's xinitrc. xstartup adds it there when the desktop runs as root;
+# for other desktop users it is added here, because only root can change the file.
+ibus_xinitrc='86a export XMODIFIERS=@im=ibus\nexport GTK_IM_MODULE=ibus\nexport QT_IM_MODULE=ibus\nibus-daemon -dxr\nsleep 5s'
+[ "$DESKTOP_USER" = root ] || sed -i "$ibus_xinitrc" /etc/xdg/xfce4/xinitrc
+as_desktop_user mkdir -p $HOME/.vnc
 [ -f $HOME/.vnc/xstartup ] || {
-    cat <<EOF > $HOME/.vnc/xstartup
+    as_desktop_user tee $HOME/.vnc/xstartup > /dev/null <<EOF
 #!/bin/sh
 
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
-sed -i '86a export XMODIFIERS=@im=ibus\nexport GTK_IM_MODULE=ibus\nexport QT_IM_MODULE=ibus\nibus-daemon -dxr\nsleep 5s' /etc/xdg/xfce4/xinitrc
+[ -w /etc/xdg/xfce4/xinitrc ] && sed -i '$ibus_xinitrc' /etc/xdg/xfce4/xinitrc
 startxfce4 &
 
 
@@ -187,13 +208,14 @@ startxfce4 &
 (sleep 10 && xdg-settings set default-web-browser firefox.desktop) &
 (sleep 10 && xfconf-query -c xfwm4 -p /general/use_compositing -s false && dconf write /org/gnome/terminal/legacy/profiles/custom-command "'/bin/bash'") &
 EOF
-    chmod +x $HOME/.vnc/xstartup
+    as_desktop_user chmod +x $HOME/.vnc/xstartup
 }
 
 mkdir -p /tmp/vnc-socket/
-VNC_SOCKET=$(mktemp /tmp/vnc-socket/vnc-XXXXXX.sock)
+chown $DESKTOP_USER /tmp/vnc-socket/
+VNC_SOCKET=$(as_desktop_user mktemp /tmp/vnc-socket/vnc-XXXXXX.sock)
 trap "rm -f $VNC_SOCKET" EXIT
-vncserver -SecurityTypes None -rfbunixpath $VNC_SOCKET -geometry 1680x1050 :1
+as_desktop_user vncserver -SecurityTypes None -rfbunixpath $VNC_SOCKET -geometry 1680x1050 :1
 cat $HOME/.vnc/*.log
 
 (socat -d -d PTY,link=/dev/ttyS0,waitslave,echo=0,raw,unlink-close=0 TCP-LISTEN:5680,reuseaddr,fork) &
@@ -213,6 +235,8 @@ NB_PREFIX=${NB_PREFIX:-/vnc}
 sed -i "s~\${NB_PREFIX}~$NB_PREFIX~g" /etc/nginx/nginx.conf
 
 # start php service, and tinyfilemanager
+# The file manager writes files as the desktop user
+[ "$DESKTOP_USER" = root ] || sed -i "s/^user = root$/user = $DESKTOP_USER/; s/^group = root$/group = $(id -gn "$DESKTOP_USER")/" /etc/php/*/fpm/pool.d/www.conf
 # Start whichever php-fpm version is installed
 php_fpm_started=false
 for php_fpm in /etc/init.d/php*-fpm; do
@@ -253,7 +277,7 @@ if [ -x /etc/init.d/ssh ]; then
     SSH_PORT=$(kubectl get svc $(echo $HOSTNAME | cut -d- -f1)-ssh-service -o=jsonpath="{.spec.ports[*].nodePort}" 2>/dev/null)
     rm -rf $HOME/Desktop/ssh_port_is_*
     if [ -n "$SSH_PORT" ]; then
-        mkdir -p $HOME/Desktop/ssh_port_is_$SSH_PORT
+        as_desktop_user mkdir -p $HOME/Desktop/ssh_port_is_$SSH_PORT
     fi
 fi
 
