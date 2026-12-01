@@ -48,10 +48,10 @@ fi
 
 test -z "$GIT_EXAMPLE_NOTEBOOKS" || as_desktop_user git clone "$GIT_EXAMPLE_NOTEBOOKS"
 
-
+# conda init only creates the shell startup files, so that the changes users make to them are kept
 if conda --help > /dev/null 2>&1; then
-    as_desktop_user conda init bash
-    as_desktop_user conda init zsh
+    [ -e $HOME/.bashrc ] || as_desktop_user conda init bash
+    [ -e $HOME/.zshrc ] || as_desktop_user conda init zsh
 fi
 
 # Configure the language
@@ -186,7 +186,7 @@ if [[ -f "$HOME/.condarc" ]]; then
   echo ".condarc file exists, not going to do anything"
 else
   echo "Creating basic .condarc file"
-  printf 'envs_dirs:\n  - $HOME/.conda/envs' | as_desktop_user tee $HOME/.condarc > /dev/null
+  printf 'envs_dirs:\n  - $HOME/.conda/envs\n' | as_desktop_user tee $HOME/.condarc > /dev/null
 fi
 
 # The input method (ibus) is started from xfce's xinitrc. xstartup adds it there when the desktop runs as root;
