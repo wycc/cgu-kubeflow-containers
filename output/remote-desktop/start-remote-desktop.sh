@@ -273,8 +273,9 @@ if [ -x /etc/init.d/ssh ]; then
             || echo "ERROR: could not save the SSH host key in $host_keys; it changes at the next start" >&2
     done
     /etc/init.d/ssh start
-    # show the ssh nodePort on the desktop
-    SSH_PORT=$(kubectl get svc $(echo $HOSTNAME | cut -d- -f1)-ssh-service -o=jsonpath="{.spec.ports[*].nodePort}" 2>/dev/null)
+    # show the ssh nodePort on the desktop. kubectl keeps its caches in $HOME/.kube; HOME=/root keeps them out of the
+    # home directory, where root-owned files would block the desktop user's own kubectl.
+    SSH_PORT=$(HOME=/root kubectl get svc $(echo $HOSTNAME | cut -d- -f1)-ssh-service -o=jsonpath="{.spec.ports[*].nodePort}" 2>/dev/null)
     rm -rf $HOME/Desktop/ssh_port_is_*
     if [ -n "$SSH_PORT" ]; then
         as_desktop_user mkdir -p $HOME/Desktop/ssh_port_is_$SSH_PORT
