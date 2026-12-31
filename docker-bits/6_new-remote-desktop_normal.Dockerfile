@@ -331,9 +331,22 @@ RUN rm /usr/share/applications/exo-mail-reader.desktop
 RUN apt-get remove -y -q light-locker
 
 
+# Rename the rocker user rstudio to jovyan. Its primary group becomes users (NB_GID), the group of the home
+# directory; it stays in rstudio, which owns files under /opt/grib2, and joins sudo, so jovyan can run commands
+# as root with its password.
 # apt-get may result in root-owned directories/files under $HOME
-RUN usermod -l $NB_USER -d /home/$NB_USER rstudio && \
+RUN usermod -l $NB_USER -d /home/$NB_USER -g $NB_GID -aG sudo,rstudio rstudio && \
     chown -R $NB_UID:$NB_GID $HOME
+
+# Keep jovyan's password across restarts: after every password change, save-jovyan-password stores the new hash
+# in the home directory, and start-remote-desktop.sh restores it. seteuid runs the hook as root, which it needs to
+# read /etc/shadow when jovyan changes its own password.
+COPY save-jovyan-password /usr/local/sbin/save-jovyan-password
+RUN chmod 755 /usr/local/sbin/save-jovyan-password && \
+    echo 'password optional pam_exec.so seteuid /usr/local/sbin/save-jovyan-password' >> /etc/pam.d/common-password
+
+# start-remote-desktop.sh runs the desktop session and the file manager as this user
+ENV DESKTOP_USER=$NB_USER
 
 ENV NB_USER=$NB_USER
 ENV NB_NAMESPACE=$NB_NAMESPACE
@@ -433,8 +446,8 @@ RUN apt-get update \
     && apt-get install -y php7.4-fpm \
     && apt-get install language-pack-zh-han* -y \
     && apt-get install ibus-gtk3 ibus-data ibus-chewing ibus-pinyin ibus-table-cangjie3 -y \
-    && wget https://raw.githubusercontent.com/Alger23/ubuntu_dayi_for_ibus/master/dayisetup.sh \
-    && wget https://raw.githubusercontent.com/Alger23/ubuntu_dayi_for_ibus/master/dayi3.cin \
+    && wget https://raw.githubusercontent.com/Alger23/ubuntu_dayi_for_ibus/649bccfa9a9c6095f53545706d11395aea4adc06/dayisetup.sh \
+    && wget https://raw.githubusercontent.com/Alger23/ubuntu_dayi_for_ibus/649bccfa9a9c6095f53545706d11395aea4adc06/dayi3.cin \
     && chmod u+x dayisetup.sh \
     && sed -i 's/ibus-daemon/#ibus-daemon/g' dayisetup.sh \
     && ./dayisetup.sh \
@@ -463,7 +476,9 @@ RUN systemctl --user mask tracker-store.service tracker-miner-fs.service tracker
     echo "y" | tracker reset --hard && \
     rm -rf ~/.cache/tracker ~/.local/share/tracker
 
-# install ssh
+# install ssh. The host keys that the package creates are removed in the same layer, so no image layer contains
+# them; start-remote-desktop.sh gives each notebook its own keys.
 RUN apt update && \
-apt install openssh-server -y
+apt install openssh-server -y && \
+rm -f /etc/ssh/ssh_host_*
 

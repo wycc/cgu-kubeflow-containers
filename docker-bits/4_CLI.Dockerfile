@@ -20,8 +20,6 @@ RUN apt-get update && \
   && \
     rm -rf /var/lib/apt/lists/*
 
-# minio/mc images and binaries were taken down, reuse the same mc release from our V1.1.0 image
-COPY --from=cguaicadmin/remote-desktop:V1.1.0 /usr/local/bin/mc-original /usr/local/bin/mc-original
 
 ARG KUBECTL_VERSION=v1.15.10
 ARG KUBECTL_URL=https://storage.googleapis.com/kubernetes-release/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl
@@ -45,7 +43,7 @@ RUN apt-get update && \
     fix-permissions $CONDA_DIR && \
     fix-permissions /home/$NB_USER
 
-# kubectl, mc, and az
+# kubectl and az
 RUN curl -LO "${KUBECTL_URL}" \
     && echo "${KUBECTL_SHA} kubectl" | sha256sum -c - \
     && chmod +x ./kubectl \
